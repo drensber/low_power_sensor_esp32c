@@ -94,29 +94,22 @@ static void pump_mqtt_sn_socket(struct mqtt_sn_transport_udp *transport,
 
 bool lps_transport_init()
 {
-    //settings_load();
     return true;
 }
 
 bool lps_transport_shutdown()
 {
-    // Force Zephyr to commit OpenThread's dirty frame counters to NVS
-    //settings_save();
-    
-    /* Give OpenThread's background tasklet time to flush the incremented 
-       MAC frame counters to the physical NVS flash. */
-    //k_sleep(K_MSEC(500));
 
     return true;
 }
 
 bool lps_transport_send_update(volatile lp_to_hp_shared_data_t *sensor_data) 
 {
-    static bool successful_publish = false;
-    /* Persistent OS Context */
+    bool successful_publish = false;
     static bool is_net_initialized = false;
+
+    otInstance *ot = openthread_get_default_instance();
     
-    /* Persistent Payload Memory (Prevents the (null) pointer bug) */
     char device_id[20];
     char payload[128];
     char topic[64];
@@ -134,83 +127,81 @@ bool lps_transport_send_update(volatile lp_to_hp_shared_data_t *sensor_data)
     pub_topic.data = (uint8_t *)topic;
     pub_topic.size = strlen(topic);
 
-    /* One-Time Initialization */
+    /* One-time initialization — runs exactly once across all wake cycles.
+     * mqtt_sn_client_init calls transport->init() which opens the UDP socket
+     * and allocates a gateway slab entry. Keeping this here means exactly
+     * one socket and one gateway slot are used for the lifetime of the device. */
     if (!is_net_initialized) {
-        /* OS Initialization & State Flushing */
-	static bool is_socket_bound = false;
+        LOG_DBG("--- One-time MQTT-SN init ---");
 
-	if (!is_socket_bound) {
-	    LOG_DBG("--- Binding UDP Socket ---");
-	    struct sockaddr_in6 mcast_addr = {0};
-	    mcast_addr.sin6_family = AF_INET6;
-	    mcast_addr.sin6_port = htons(0); 
-	    zsock_inet_pton(AF_INET6, "ff03::1", &mcast_addr.sin6_addr);
+        struct sockaddr_in6 mcast_addr = {0};
+        mcast_addr.sin6_family = AF_INET6;
+        mcast_addr.sin6_port = htons(0);
+        zsock_inet_pton(AF_INET6, "ff03::1", &mcast_addr.sin6_addr);
 
-	    if (mqtt_sn_transport_udp_init(&sn_transport, (struct sockaddr *)&mcast_addr, sizeof(mcast_addr)) < 0) {
-		return false;
-	    }
-	    is_socket_bound = true;
-	}
+        if (mqtt_sn_transport_udp_init(&sn_transport,
+                (struct sockaddr *)&mcast_addr, sizeof(mcast_addr)) < 0) {
+            LOG_ERR("transport_udp_init failed");
+            return false;
+        }
 
-	/* Always re-init the client to flush Zephyr's dirty TX queues */
-	LOG_DBG("Flushing MQTT-SN Client state...");
-	struct mqtt_sn_data client_id = MQTT_SN_DATA_STRING_LITERAL("esp32c6_sensor");
-	if (mqtt_sn_client_init(&sn_client, &client_id, &sn_transport.tp, mqtt_sn_evt_cb, 
-				mqtt_sn_tx_buf, sizeof(mqtt_sn_tx_buf), 
-				mqtt_sn_rx_buf, sizeof(mqtt_sn_rx_buf)) < 0) {
-	    return false;
-	}
+        struct mqtt_sn_data client_id = MQTT_SN_DATA_STRING_LITERAL("esp32c6_sensor");
+        if (mqtt_sn_client_init(&sn_client, &client_id, &sn_transport.tp, mqtt_sn_evt_cb,
+                mqtt_sn_tx_buf, sizeof(mqtt_sn_tx_buf),
+                mqtt_sn_rx_buf, sizeof(mqtt_sn_rx_buf)) < 0) {
+            LOG_ERR("client_init failed");
+            return false;
+        }
 
-	struct sockaddr_in6 gw_addr = {0};
-	gw_addr.sin6_family = AF_INET6;
-	gw_addr.sin6_port = htons(CONFIG_LPS_MQTT_BROKER_PORT);
-	zsock_inet_pton(AF_INET6, CONFIG_LPS_MQTT_BROKER_ADDR, &gw_addr.sin6_addr);
-	
-	struct mqtt_sn_data gw_addr_data = { .data = (const uint8_t *)&gw_addr, .size = sizeof(gw_addr) };
-	mqtt_sn_add_gw(&sn_client, 1, gw_addr_data);
-	
+        struct sockaddr_in6 gw_addr = {0};
+        gw_addr.sin6_family = AF_INET6;
+        gw_addr.sin6_port = htons(CONFIG_LPS_MQTT_BROKER_PORT);
+        zsock_inet_pton(AF_INET6, CONFIG_LPS_MQTT_BROKER_ADDR, &gw_addr.sin6_addr);
+        struct mqtt_sn_data gw_addr_data = {
+            .data = (const uint8_t *)&gw_addr, .size = sizeof(gw_addr)
+        };
+        mqtt_sn_add_gw(&sn_client, 1, gw_addr_data);
+
         is_net_initialized = true;
     }
 
-    otInstance *ot = openthread_get_default_instance();
 
-    if (ot != NULL ) {
-        /* Tell the Border Router to purge this child from its table 
-           if it goes completely silent for 15 seconds. */
-        otThreadSetChildTimeout(ot, 15);
+    LOG_DBG("Waiting for Thread mesh...");
+    if (!wait_for_thread_mesh(30000)) {
+        LOG_ERR("Never connected to mesh");
+        return false;
     }
 
-    LOG_DBG("Waking up. Waiting for Thread Mesh...");
-    if (! wait_for_thread_mesh(30000)) {
-	LOG_ERR("Never connected to mesh");
-	return false;
-    }
-    
-    /* Speed up MAC layer for the transaction */
     if (ot != NULL) {
-	// TODO: Need to figure out which of these is optimal
-	//otLinkSetPollPeriod(ot, 250);
-	otLinkSetPollPeriod(ot, 100);
+        otLinkSetPollPeriod(ot, 150);
     }
 
     /* Connect */
     LOG_DBG("--- Connecting ---");
-    int retries = 3;
     is_mqtt_sn_connected = false;
+    int retries = 3;
 
     while (retries > 0 && !is_mqtt_sn_connected) {
-        LOG_DBG("Sending MQTT-SN CONNECT (Attempt %d)...", 4 - retries);
+        /* On retries (not the first attempt), call disconnect first.
+         * This resets the client state machine cleanly so mqtt_sn_connect
+         * is not called while still in CONNECTING state from the prior attempt. */
+        if (retries < 3) {
+            mqtt_sn_disconnect(&sn_client);
+            pump_mqtt_sn_socket(&sn_transport, &sn_client, 200);
+        }
 
+        LOG_DBG("Sending MQTT-SN CONNECT (Attempt %d)...", 4 - retries);
         int err = mqtt_sn_connect(&sn_client, false, true);
         if (err != 0) {
-            LOG_WRN("Connect API returned %d. Mesh routing likely converging. Waiting...", err);
-            k_msleep(1000); /* Give Thread 1 second to settle its IPv6 routes */
+            LOG_WRN("Connect API returned %d, waiting...", err);
+            k_msleep(1000);
             retries--;
             continue;
         }
 
-        /* Pump the socket for up to 3 seconds waiting for the CONNACK */
-        pump_mqtt_sn_socket(&sn_transport, &sn_client, 3000);
+        /* 12 s window: Thread Address Query through a mesh router takes
+         * 3-8 s; this gives solid margin while keeping the budget reasonable. */
+        pump_mqtt_sn_socket(&sn_transport, &sn_client, 12000);
 
         if (!is_mqtt_sn_connected) {
             LOG_WRN("Timeout waiting for CONNACK. Retrying...");
@@ -220,50 +211,37 @@ bool lps_transport_send_update(volatile lp_to_hp_shared_data_t *sensor_data)
 
     if (!is_mqtt_sn_connected) {
         LOG_ERR("Failed to connect after retries.");
-        if (ot != NULL) otLinkSetPollPeriod(ot, 0);
+        if (ot != NULL) {
+	    otLinkSetPollPeriod(ot, 0);
+	}
         return false;
     }
 
-
-    /* Register & Publish with QoS 1 Handshake Confirmation */
+    /* Publish with QoS 1 */
     LOG_DBG("--- Registering & Publishing (QoS 1) ---");
-    
-    /* Upgrade to QoS 1 so the library tracks the transaction and mandates a PUBACK */
     if (mqtt_sn_publish(&sn_client, MQTT_SN_QOS_1, &pub_topic, false, &pub_data) != 0) {
         LOG_ERR("Publish API failed.");
-        successful_publish = false;
     } else {
-        /* Poll the socket and wait for the internal tracking queue to empty,
-           proving Zephyr successfully intercepted and processed the incoming PUBACK */
         int ack_timeout_ms = 20000;
-        successful_publish = false;
-
         while (ack_timeout_ms > 0) {
-            /* Feed incoming datagrams to the state machine */
             pump_mqtt_sn_socket(&sn_transport, &sn_client, 250);
-            
-            /* Zephyr tracks pending QoS 1/2 acknowledgments in the client.publish list */
             if (sys_slist_is_empty(&sn_client.publish)) {
-                LOG_DBG("PUBACK received! Publish safely confirmed by Gateway.");
+                LOG_DBG("PUBACK received! Publish confirmed.");
                 successful_publish = true;
                 break;
             }
             ack_timeout_ms -= 250;
         }
-
         if (!successful_publish) {
-            LOG_ERR("Publish transaction failed: Timeout waiting for Gateway PUBACK.");
+            LOG_ERR("Timeout waiting for PUBACK.");
         }
     }
 
-    /* Clean Disconnect */
+    /* Disconnect */
     LOG_DBG("--- Disconnecting ---");
     mqtt_sn_disconnect(&sn_client);
-    
-    /* Give the radio 500ms to physically transmit the DISCONNECT packet */
     pump_mqtt_sn_socket(&sn_transport, &sn_client, 500);
 
-    /* Drop MAC poll to save power */
     if (ot != NULL) {
         otLinkSetPollPeriod(ot, 0);
     }

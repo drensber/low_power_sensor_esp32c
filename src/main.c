@@ -99,7 +99,7 @@ static void disable_external_antenna(void)
 
 int main(void)
 {
-    uint32_t cause;
+
     bool successful_publish = PUBLISH_STATUS_PENDING;
 
 #if defined(CONFIG_LPS_HPCORE_ALWAYS_STAY_AWAKE)
@@ -108,6 +108,7 @@ int main(void)
     while (1) {
 #else
     // 1. Check wakeup cause
+	uint32_t cause;
 	if (hwinfo_get_reset_cause(&cause) == 0) {
 	    if (!(cause & RESET_LOW_POWER_WAKE) && hp_wake_count != 0) {
 		LOG_ERR("BOOT: Unexpected reset cause: %08x\n", cause);
