@@ -74,10 +74,10 @@ static bool wait_for_thread_mesh(uint32_t timeout_ms) {
     return false;
 }
 
-
 static void pump_mqtt_sn_socket(struct mqtt_sn_transport_udp *transport, 
                                 struct mqtt_sn_client *client, 
-                                int timeout_ms) 
+                                int timeout_ms,
+                                volatile bool *exit_condition)
 {
     struct zsock_pollfd fds[1] = {
         { .fd = transport->sock, .events = ZSOCK_POLLIN, .revents = 0 }
@@ -85,6 +85,11 @@ static void pump_mqtt_sn_socket(struct mqtt_sn_transport_udp *transport,
 
     int time_left = timeout_ms;
     while (time_left > 0) {
+        /* Early exit: Break immediately if the target state is reached */
+        if (exit_condition && *exit_condition) {
+            break;
+        }
+        
         if (zsock_poll(fds, 1, 100) > 0) {
             mqtt_sn_input(client);
         }
@@ -187,7 +192,7 @@ bool lps_transport_send_update(volatile lp_to_hp_shared_data_t *sensor_data)
          * is not called while still in CONNECTING state from the prior attempt. */
         if (retries < 3) {
             mqtt_sn_disconnect(&sn_client);
-            pump_mqtt_sn_socket(&sn_transport, &sn_client, 200);
+            pump_mqtt_sn_socket(&sn_transport, &sn_client, 200, NULL);
         }
 
         LOG_DBG("Sending MQTT-SN CONNECT (Attempt %d)...", 4 - retries);
@@ -201,7 +206,8 @@ bool lps_transport_send_update(volatile lp_to_hp_shared_data_t *sensor_data)
 
         /* 12 s window: Thread Address Query through a mesh router takes
          * 3-8 s; this gives solid margin while keeping the budget reasonable. */
-        pump_mqtt_sn_socket(&sn_transport, &sn_client, 12000);
+        pump_mqtt_sn_socket(&sn_transport, &sn_client,
+			    12000, &is_mqtt_sn_connected);
 
         if (!is_mqtt_sn_connected) {
             LOG_WRN("Timeout waiting for CONNACK. Retrying...");
@@ -224,7 +230,7 @@ bool lps_transport_send_update(volatile lp_to_hp_shared_data_t *sensor_data)
     } else {
         int ack_timeout_ms = 20000;
         while (ack_timeout_ms > 0) {
-            pump_mqtt_sn_socket(&sn_transport, &sn_client, 250);
+            pump_mqtt_sn_socket(&sn_transport, &sn_client, 250, NULL);
             if (sys_slist_is_empty(&sn_client.publish)) {
                 LOG_DBG("PUBACK received! Publish confirmed.");
                 successful_publish = true;
@@ -240,7 +246,7 @@ bool lps_transport_send_update(volatile lp_to_hp_shared_data_t *sensor_data)
     /* Disconnect */
     LOG_DBG("--- Disconnecting ---");
     mqtt_sn_disconnect(&sn_client);
-    pump_mqtt_sn_socket(&sn_transport, &sn_client, 500);
+    pump_mqtt_sn_socket(&sn_transport, &sn_client, 500, NULL);
 
     if (ot != NULL) {
         otLinkSetPollPeriod(ot, 0);

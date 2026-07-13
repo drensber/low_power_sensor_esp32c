@@ -137,7 +137,7 @@ int main(void)
             hp_publish_status = PUBLISH_STATUS_PENDING; // Reset to pending
             waiting_for_ack = true;
 
-#ifndef CONFIG_LPS_HPCORE_ALWAYS_STAY_AWAKE	    
+#if !defined(CONFIG_LPS_HPCORE_ALWAYS_STAY_AWAKE)	    
 	    ulp_lp_core_wakeup_main_processor();
 #endif	    
 	    mbox_message.hp_wake_count++;
@@ -184,9 +184,11 @@ int main(void)
 	ulp_lp_core_lp_timer_set_wakeup_ticks
 	    (cfg->sleep_duration_ticks);
     }
-	
+
+#if defined(CONFIG_LOG)    
     //Busy wait to let the printf UART finish
     ulp_lp_core_delay_us(500);
+#endif
     
     ulp_lp_core_halt();
 
