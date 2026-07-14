@@ -1,0 +1,10 @@
+/* Disable for production, because it consumes about 100uA */
+
+&usb_serial {
+	status = "disabled";
+};
+
+&lp_uart {
+	status = "disabled";
+};
+

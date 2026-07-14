@@ -1,0 +1,4 @@
+name: production-no-debug
+append:
+  EXTRA_CONF_FILE: production-no-debug.conf
+  EXTRA_DTC_OVERLAY_FILE: production-no-debug.overlay

@@ -1,0 +1,7 @@
+/* Disable for production, because it consumes about 100uA */
+
+&lp_uart {
+	status = "disabled";
+};
+
+

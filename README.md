@@ -33,7 +33,6 @@ west flash --esp-device /dev/ttyACM0
 ```
 
 
-
 ## Configuring and Building the MQTT-SN over Thread image
 
 The esp32c6 contains an 802.15.4 radio, so the image can be configured to attach to a Thread mesh rather than a WiFi network. I'm not going to document the entire process of setting up a Thread network here, but you'll need the following additional hardware components:
@@ -65,4 +64,18 @@ west build --sysbuild -p always -b esp32c6_devkitc/esp32c6/hpcore . -- -Dlow_pow
 Flashing the 3 images is done with the usual:
 ```
 west flash --esp-device /dev/ttyACM0
+```
+
+## Building the "production" version for lowest power consumption
+
+By default, logging and console is enabled and associated UARTs (for both the HP core and the LP core) are powered up. This consumes a non-trivial amount of power (several hundred uA), so to get maximum battery life, build with the "production-no-debug" snippits for both the HP and LP cores:
+
+For Wifi:
+```
+west build --sysbuild -p always -b esp32c6_devkitc/esp32c6/hpcore . -- -Dlow_power_sensor_esp32c_SNIPPET="espressif-flash-4M;wifi-mqtt;production-no-debug" -Dlow_power_sensor_lpcore_SNIPPET="production-no-debug"
+```
+
+For Thread:
+```
+west build --sysbuild -p always -b esp32c6_devkitc/esp32c6/hpcore . -- -Dlow_power_sensor_esp32c_SNIPPET="espressif-flash-4M;thread-mqttsn;production-no-debug" -Dlow_power_sensor_lpcore_SNIPPET="production-no-debug"
 ```
