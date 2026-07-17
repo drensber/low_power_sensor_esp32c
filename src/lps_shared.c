@@ -2,19 +2,28 @@
 
 void get_device_id(char *id_buffer, size_t buffer_size)
 {
+#if defined(CONFIG_LPS_TRANSPORT_WIFI_MQTT) || \
+    defined(CONFIG_LPS_TRANSPORT_THREAD_MQTTSN)
+    
     struct net_if *iface = net_if_get_default();
     struct net_linkaddr *link_addr = net_if_get_link_addr(iface);
 
+#endif
+    
 #if defined(CONFIG_LPS_TRANSPORT_WIFI_MQTT)    
     if (link_addr) {
         snprintf(id_buffer, buffer_size, "lps_%02x%02x%02x",
                  link_addr->addr[3], link_addr->addr[4], link_addr->addr[5]);
     }
-#elif defined(CONFIG_LPS_TRANSPORT_THREAD_MQTTSN)     
+#elif defined(CONFIG_LPS_TRANSPORT_THREAD_MQTTSN)
     if (link_addr) {
         snprintf(id_buffer, buffer_size, "lps_%02x%02x%02x%02x",
                  link_addr->addr[4], link_addr->addr[5],
 		 link_addr->addr[6], link_addr->addr[7]);
+    }
+#elif defined(CONFIG_LPS_TRANSPORT_SIMULATED)
+    if (true) {
+	snprintf(id_buffer, buffer_size, "lps_simulated");
     }
 #endif    
     else {

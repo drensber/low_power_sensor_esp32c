@@ -40,6 +40,8 @@ if(CONFIG_LPS_TRANSPORT_WIFI_MQTT)
     target_sources(app PRIVATE src/lps_wifi-mqtt_client.c  src/lps_wifi.c)
 elseif(CONFIG_LPS_TRANSPORT_THREAD_MQTTSN)
     target_sources(app PRIVATE src/lps_thread-mqtt-sn_client.c)
+elseif(CONFIG_LPS_TRANSPORT_SIMULATED)
+    target_sources(app PRIVATE src/lps_simulated_transport_client.c)
 endif()
 
 target_sources_ifdef(CONFIG_LPS_DHCP_CLIENT app PRIVATE src/lps_dhcp.c)

@@ -43,6 +43,12 @@ choice LPS_TRANSPORT_AND_TELEMETRY_PROTOCOL
 		  and UDP-based MQTT-SN. Required for hitting the ~20uA 
 		  deep-sleep floor.
 
+	config LPS_TRANSPORT_SIMULATED
+		bool "Simulated upstream transport"
+		help
+		  This is mostly for testing when no Thread, WiFi, etc.  
+		  network is available. 
+
 endchoice
 
 config LPS_EXPLICIT_LP_IMAGE_LOADING
@@ -83,7 +89,7 @@ config LPS_MQTT_BROKER_PASSWORD
 
 config LPS_DHCP_CLIENT
     bool "LPS DHCP client"
-    default y
+    default n
     help
         "enable LPS DHCP client"
 
