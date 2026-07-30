@@ -177,7 +177,11 @@ bool lps_transport_send_update(volatile lp_to_hp_shared_data_t *sensor_data)
         return false;
     }
 
+    /* Give the mesh 1.5 seconds to establish IPv6 routes and Address Resolution */
+    k_msleep(1500);
+
     if (ot != NULL) {
+        /* TODO: should be a CONFIG_ parameter */
         otLinkSetPollPeriod(ot, 150);
     }
 
@@ -204,10 +208,8 @@ bool lps_transport_send_update(volatile lp_to_hp_shared_data_t *sensor_data)
             continue;
         }
 
-        /* 12 s window: Thread Address Query through a mesh router takes
-         * 3-8 s; this gives solid margin while keeping the budget reasonable. */
         pump_mqtt_sn_socket(&sn_transport, &sn_client,
-			    12000, &is_mqtt_sn_connected);
+			    3000, &is_mqtt_sn_connected);
 
         if (!is_mqtt_sn_connected) {
             LOG_WRN("Timeout waiting for CONNACK. Retrying...");
