@@ -1,0 +1,13 @@
+&gpio0 {
+    ufl_select_hog: ufl_select_hog {
+        gpio-hog;
+        gpios = <14 GPIO_ACTIVE_HIGH>;
+        output-high;
+    };
+
+    rf_power_hog: rf_power_hog {
+        gpio-hog;
+        gpios = <3 GPIO_ACTIVE_HIGH>;
+        output-low;
+    };
+};

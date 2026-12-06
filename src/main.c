@@ -41,9 +41,6 @@ const struct mbox_dt_spec tx_channel =
 #define SHM_NODE DT_CHOSEN(zephyr_ipc_shm)
 #define SHM_BASE_ADDR DT_REG_ADDR(SHM_NODE)
 
-/* Fetch the hardware mappings from the devicetree aliases */
-static const struct gpio_dt_spec rf_pwr = GPIO_DT_SPEC_GET(DT_ALIAS(rf_pwr), gpios);
-static const struct gpio_dt_spec rf_sel = GPIO_DT_SPEC_GET(DT_ALIAS(rf_sel), gpios);
 
 /* Create a direct window into the RTC SRAM so there's no need to copy */
 volatile lp_to_hp_shared_data_t *shared_data = 
@@ -70,32 +67,7 @@ static void callback(const struct device *dev,
     k_sem_give(&mbox_sem);
 }
 
-static void enable_external_antenna(void)
-{
-    if (!gpio_is_ready_dt(&rf_pwr) || !gpio_is_ready_dt(&rf_sel)) {
-        return;
-    }
 
-    /* * Configure pins as outputs and assert them. 
-     * Because of our DT flags, ACTIVE here means:
-     * GPIO 3  -> driven LOW  (Powers the switch)
-     * GPIO 14 -> driven HIGH (Selects U.FL connector)
-     */
-    gpio_pin_configure_dt(&rf_pwr, GPIO_OUTPUT_ACTIVE);
-    gpio_pin_configure_dt(&rf_sel, GPIO_OUTPUT_ACTIVE);
-}
-
-#if !defined(CONFIG_LPS_HPCORE_ALWAYS_STAY_AWAKE)
-static void disable_external_antenna(void)
-{
-    /* * De-assert pins before entering deep sleep.
-     * INACTIVE here means:
-     * GPIO 3 -> driven HIGH (Cuts power to the switch, saving ~100 µA)
-     */
-    gpio_pin_configure_dt(&rf_pwr, GPIO_OUTPUT_INACTIVE);
-    gpio_pin_configure_dt(&rf_sel, GPIO_OUTPUT_INACTIVE);
-}
-#endif // !CONFIG_LPS_HPCORE_ALWAYS_STAY_AWAKE
 
 int main(void)
 {
@@ -103,8 +75,6 @@ int main(void)
     bool successful_publish = PUBLISH_STATUS_PENDING;
 
 #if defined(CONFIG_LPS_HPCORE_ALWAYS_STAY_AWAKE)
-    enable_external_antenna();
-    
     while (1) {
 #else
     // 1. Check wakeup cause
@@ -117,8 +87,6 @@ int main(void)
 	} else {
 	    LOG_ERR("BOOT: Could not determine reset cause.\n");
 	}
-	
-	enable_external_antenna();
 #endif
 	
     if (!lps_transport_init()) {
@@ -227,9 +195,6 @@ int main(void)
 	LOG_ERR("lps_transport_shutdown() returned false");
     }
 
-#if !defined(CONFIG_LPS_HPCORE_ALWAYS_STAY_AWAKE)
-    disable_external_antenna();
-#endif // !CONFIG_LPS_HPCORE_ALWAYS_STAY_AWAKE
     
     /* Write the receipt indicating success or failure of the event publish directly to
        the LP core's RTC memory. */

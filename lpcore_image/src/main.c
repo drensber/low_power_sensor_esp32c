@@ -178,7 +178,7 @@ int main(void)
 
     
 
-    LOG_DBG("LP core Going to sleep");
+    LOG_DBG("LP core Going to sleep for % ticks.", cfg->sleep_duration_ticks);
         
     if (cfg->sleep_duration_ticks) {
 	ulp_lp_core_lp_timer_set_wakeup_ticks

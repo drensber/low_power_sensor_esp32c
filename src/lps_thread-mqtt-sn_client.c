@@ -189,11 +189,11 @@ bool lps_transport_send_update(volatile lp_to_hp_shared_data_t *sensor_data)
     LOG_DBG("--- Connecting ---");
     is_mqtt_sn_connected = false;
     int retries = 3;
+    
+    /* Ultra-fast 500ms timeout for the first packet (Address Resolution probe) */
+    int current_timeout_ms = 500; 
 
     while (retries > 0 && !is_mqtt_sn_connected) {
-        /* On retries (not the first attempt), call disconnect first.
-         * This resets the client state machine cleanly so mqtt_sn_connect
-         * is not called while still in CONNECTING state from the prior attempt. */
         if (retries < 3) {
             mqtt_sn_disconnect(&sn_client);
             pump_mqtt_sn_socket(&sn_transport, &sn_client, 200, NULL);
@@ -208,21 +208,17 @@ bool lps_transport_send_update(volatile lp_to_hp_shared_data_t *sensor_data)
             continue;
         }
 
+        /* Pump the socket using the dynamic timeout */
         pump_mqtt_sn_socket(&sn_transport, &sn_client,
-			    3000, &is_mqtt_sn_connected);
+                            current_timeout_ms, &is_mqtt_sn_connected);
 
         if (!is_mqtt_sn_connected) {
             LOG_WRN("Timeout waiting for CONNACK. Retrying...");
             retries--;
+            
+            /* The mesh is now resolved. Shift to a normal 3-second timeout for retries. */
+            current_timeout_ms = 3000; 
         }
-    }
-
-    if (!is_mqtt_sn_connected) {
-        LOG_ERR("Failed to connect after retries.");
-        if (ot != NULL) {
-	    otLinkSetPollPeriod(ot, 0);
-	}
-        return false;
     }
 
     /* Publish with QoS 1 */
