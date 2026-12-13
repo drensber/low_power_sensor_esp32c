@@ -31,8 +31,11 @@ static RTC_DATA_ATTR int16_t most_recent_published_temp = -100;
 static RTC_DATA_ATTR uint16_t most_recent_published_hum;
 static RTC_DATA_ATTR uint16_t wakeups_since_last_publish;
 
+#define MAX_ACK_WAIT_CYCLES 3 /* 90s at 30s LP wake interval; covers worst-case Wi-Fi (~43s) and Thread (~60s) */
+
 static RTC_DATA_ATTR volatile publish_status_t hp_publish_status = PUBLISH_STATUS_PENDING; 
 static RTC_DATA_ATTR bool waiting_for_ack = false;
+static RTC_DATA_ATTR uint32_t ack_wait_cycles = 0;
 
 const struct mbox_dt_spec tx_channel = MBOX_DT_SPEC_GET(DT_PATH(mbox_consumer), tx);
 const struct mbox_dt_spec rx_channel = MBOX_DT_SPEC_GET(DT_PATH(mbox_consumer), rx);
@@ -73,6 +76,7 @@ int main(void)
         if (hp_publish_status == PUBLISH_STATUS_SUCCESS) {
             LOG_DBG("Previous publish SUCCEEDED.");
             waiting_for_ack = false;
+            ack_wait_cycles = 0;
             
             // Safe to reset thresholds now!
             wakeups_since_last_publish = 0;
@@ -82,11 +86,19 @@ int main(void)
         } else if (hp_publish_status == PUBLISH_STATUS_FAILURE) {
             LOG_DBG("Previous publish FAILED. Thresholds intact. Retrying.");
             waiting_for_ack = false;
+            ack_wait_cycles = 0;
             
         } else {
-            // Still 0. The HP core must be taking a very long time to connect, 
-            // or it crashed. We will wait one more cycle.
-            LOG_DBG("Publish still pending...");
+            ack_wait_cycles++;
+            if (ack_wait_cycles >= MAX_ACK_WAIT_CYCLES) {
+                LOG_WRN("Publish ack timed out after %u cycles; clearing waiting_for_ack.",
+                        (unsigned int)ack_wait_cycles);
+                waiting_for_ack = false;
+                ack_wait_cycles = 0;
+            } else {
+                LOG_DBG("Publish still pending (%u/%u)...",
+                        (unsigned int)ack_wait_cycles, (unsigned int)MAX_ACK_WAIT_CYCLES);
+            }
         }
     }    
 
@@ -136,10 +148,8 @@ int main(void)
             mbox_message.most_recent_publish_status_p = &hp_publish_status;
             hp_publish_status = PUBLISH_STATUS_PENDING; // Reset to pending
             waiting_for_ack = true;
+            ack_wait_cycles = 0;
 
-#if !defined(CONFIG_LPS_HPCORE_ALWAYS_STAY_AWAKE)	    
-	    ulp_lp_core_wakeup_main_processor();
-#endif	    
 	    mbox_message.hp_wake_count++;
 
 	
@@ -163,7 +173,10 @@ int main(void)
 		
 	    mbox_message.shared_magic = SHARED_DATA_MAGIC_NUMBER;
 	    if (mbox_send_dt(&tx_channel, &msg) < 0) {
-		LOG_ERR("mbox_send() error");
+		LOG_ERR("mbox_send() error; forcing HP wakeup");
+#if !defined(CONFIG_LPS_HPCORE_ALWAYS_STAY_AWAKE)
+		ulp_lp_core_wakeup_main_processor();
+#endif
 	    }
 	
 	    k_msleep(100);

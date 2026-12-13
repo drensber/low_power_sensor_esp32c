@@ -72,10 +72,11 @@ static void callback(const struct device *dev,
 int main(void)
 {
 
-    bool successful_publish = PUBLISH_STATUS_PENDING;
+    bool successful_publish = false;
 
 #if defined(CONFIG_LPS_HPCORE_ALWAYS_STAY_AWAKE)
     while (1) {
+        successful_publish = false;
 #else
     // 1. Check wakeup cause
 	uint32_t cause;
@@ -102,7 +103,7 @@ int main(void)
 
 	if (mbox_register_callback_dt(&rx_channel, callback, NULL)) {
 	    LOG_ERR("mbox_register_callback() error");
-	    return 0;
+	    goto sleep_and_ack;
 	}
 	else {
 	    LOG_DBG("registered mbox callback");
@@ -110,7 +111,7 @@ int main(void)
 
 	if (mbox_set_enabled_dt(&rx_channel, 1)) {
 	    LOG_ERR("mbox_set_enable() error");
-	    return 0;
+	    goto sleep_and_ack;
 	}
 	else {
 	    LOG_DBG("enabled mbox");
@@ -170,6 +171,7 @@ int main(void)
 #endif // CONFIG_LPS_EXPLICIT_LP_IMAGE_LOADING
     }
 
+sleep_and_ack:
     LOG_DBG(">>> HP SLEEP: Entering Deep Sleep... %d <<<", hp_wake_count);
     
     hp_wake_count++;
